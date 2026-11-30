@@ -39,14 +39,23 @@ const finalizeInboundAttachmentUploadSchema = z.object({
 
 const inboundPayloadSchema = z.object({
   received_at: z.string().datetime().optional(),
-  from_email: z.string().trim().email('from_email invalido'),
+  from_email: z.string().trim().email('from_email invalido')
+    .refine(value => !value.includes('\u0000'), {
+      message: 'from_email invalido',
+    }),
   from_name: z.string().trim().max(255).optional().nullable(),
-  to_email: z.string().trim().email('to_email invalido'),
+  to_email: z.string().trim().email('to_email invalido')
+    .refine(value => !value.includes('\u0000'), {
+      message: 'to_email invalido',
+    }),
   subject: z.string().trim().max(255).optional().nullable(),
   text_body: z.string().max(INBOUND_MAX_BODY_CHARS).optional().nullable(),
   html_body: z.string().max(INBOUND_MAX_BODY_CHARS).optional().nullable(),
   normalized_body: z.string().max(INBOUND_MAX_BODY_CHARS).optional().nullable(),
-  message_id: z.string().trim().max(255).optional().nullable(),
+  message_id: z.string().trim().max(255)
+    .refine(value => !value.includes('\u0000'), {
+      message: 'message_id invalido',
+    }).optional().nullable(),
   in_reply_to: z.string().trim().max(255).optional().nullable(),
   references_header: z.string().trim().max(4000).optional().nullable(),
   has_attachments: z.boolean().optional(),
@@ -62,9 +71,13 @@ const inboundPayloadSchema = z.object({
   }
 });
 
+function sanitizeInboundText(value: string): string {
+  return value.replace(/\u0000/g, '\uFFFD');
+}
+
 function normalizeOptionalText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
+  const trimmed = sanitizeInboundText(value).trim();
   return trimmed ? trimmed : null;
 }
 
@@ -133,8 +146,8 @@ router.post('/cloudflare', async (req: Request, res: Response) => {
     }
 
     const attachmentsMetadata = Array.isArray(parsed.attachments_metadata) ? parsed.attachments_metadata.map((item) => ({
-      filename: item.filename,
-      contentType: item.contentType || null,
+      filename: sanitizeInboundText(item.filename),
+      contentType: item.contentType ? sanitizeInboundText(item.contentType) : null,
       size: typeof item.size === 'number' ? item.size : null,
     })) : [];
 
@@ -164,7 +177,16 @@ router.post('/cloudflare', async (req: Request, res: Response) => {
         has_attachments: hasAttachments,
         attachment_count: attachmentCount,
         attachments_metadata: attachmentsMetadata.length ? attachmentsMetadata : undefined,
-        raw_headers: parsed.raw_headers || undefined,
+        raw_headers: parsed.raw_headers
+          ? Object.fromEntries(
+              Object.entries(parsed.raw_headers)
+                .filter(([key]) => !key.includes('\u0000'))
+                .map(([key, value]) => [
+                  key,
+                  sanitizeInboundText(value),
+                ])
+            )
+          : undefined,
       },
       select: { id: true },
     });
