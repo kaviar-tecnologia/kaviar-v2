@@ -109,4 +109,6 @@ Aplica-se a contratos, anexos, ofícios e demais documentos institucionais KAVIA
 - Portal da gestora: estado `available`, download da minuta disponível e envio liberado (computador e celular; PDF de celular aceito desde o deploy). Documentação `pending`, perfil inativo, assignment `pending_approval`. Nada aprovado automaticamente.
 - Pendências de verificação documental de Realengo: nenhuma além das 8 confirmações manuais da central.
 
-**Próximos passos (exigem decisão humana):** aguardar o novo envio da gestora de Realengo; revisar o PDF assinado; conferência documental com as 8 confirmações; decisões sobre aprovação do contrato e ativação do assignment. Avisar a gestora de Realengo e o gestor de Saquarema (login móvel corrigido).
+- Saquarema: o proprietário gerou pelo painel administrativo a nova minuta v1.2 no padrão visual aprovado (16/12/2026), com sucesso. Log `CONTRACT_GENERATED` confirma v1.2; WhatsApp não enviado (template não configurado). Nenhuma aprovação automática.
+
+**Próximos passos (exigem decisão humana):** aguardar o novo envio da gestora de Realengo; revisar o PDF assinado; conferência documental com as 8 confirmações; decisões sobre aprovação do contrato e ativação do assignment. Avisar a gestora de Realengo e o gestor de Saquarema sobre as novas minutas e o login móvel corrigido; aguardar e revisar os envios assinados.
