@@ -32,7 +32,7 @@ export default function AdminLogin() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
 
       const data = await response.json();
@@ -82,6 +82,11 @@ export default function AdminLogin() {
           <input
             type="email"
             placeholder="Email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="username"
+            inputMode="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -100,6 +105,9 @@ export default function AdminLogin() {
           <input
             type="password"
             placeholder="Senha"
+            autoCapitalize="none"
+            autoCorrect="off"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required

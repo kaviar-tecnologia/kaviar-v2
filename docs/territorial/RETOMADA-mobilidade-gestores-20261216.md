@@ -1,0 +1,14 @@
+# Cartão de retomada: KAVIAR Mobilidade, gestores territoriais (16/12/2026)
+
+- Frente: KAVIAR Mobilidade. Não misturar com o Instituto KAVIAR.
+- Repositório: `kaviar-tecnologia/kaviar-v2`, clone `/home/goes/kaviar`.
+- Branch local: `fix/territorial-manager-registration-contract-20261216` (base `origin/main` 4060f09f). Sem push, merge, deploy ou migração.
+- Branch anterior preservada: `fix/accountant-restore-invite-20261123`.
+- Markdown canônico: `docs/territorial/gestor-territorial-cadastro-contrato-20261216.md`.
+- Produção: apenas leitura. Nada alterado (dados, contratos, assinaturas, vínculos, Wallet V2, IAM).
+- Cópia local do PDF assinado de Realengo: mantida fora do Git em `~/kaviar-evidencias/` (modo 600, SHA-256 conferido contra o banco). Dado pessoal: não anexar ao GitHub nem ao ChatGPT. Abrir com `xdg-open`.
+- Aprovações recebidas: diagnóstico; implementação local dos 7 itens; correção local do login móvel.
+- Faltam autorizações para: publicação/deploy; regularização de cadastros (Pix); aprovação do contrato.
+- Próximo passo único: revisão humana do PDF de Realengo e decisão sobre publicar a branch.
+- Não repetir: diagnóstico de produção, comparação da minuta, leitura IAM (já registrados no canônico).
+- Revisão gráfica do PDF contratual (16/12/2026, 17h): novo padrão institucional em vetor (K dourado + KAVIAR), registrado na seção 8 do canônico. PDF de demonstração fictício: `~/kaviar-evidencias/DEMO-contrato-v1.2-revisao-grafica-20261216.pdf`. Aguardando aprovação visual. Nenhum contrato existente regenerado.

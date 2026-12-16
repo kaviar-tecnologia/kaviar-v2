@@ -4,10 +4,12 @@ import { prisma } from '../lib/prisma';
 import { authenticateAdmin, requireSuperAdmin } from '../middlewares/auth';
 import { audit, auditCtx } from '../utils/audit';
 import { findApprovedManagerCandidate, planManagerCandidatePrefill } from '../services/territory/manager-application-prefill';
-import { managerDocumentVerificationMissingFields } from '../services/territory/manager-self-registration';
+import { checkManagerPixPair, managerDocumentVerificationMissingFields } from '../services/territory/manager-self-registration';
 import { COMPANY } from '../config/company';
 import { isLegacyPayAllowed, isMonthLegacy, isValidReferenceMonth } from '../services/finance/territory/engine-selection';
 import crypto from 'crypto';
+import { renderTerritorialManagerContractPdf } from '../services/contracts/territorial-manager-contract-pdf';
+import { discardUploadedObject, makeKeyReferenceChecker } from '../services/contracts/contract-upload';
 import { buildTerritorialManagerContractV12, buildTerritorySnapshotVersion, TERRITORIAL_MANAGER_CONTRACT_VERSION, type TerritorialManagerContractInput } from '../services/contracts/territorial-manager-contract-v1_2';
 import {
   deriveTerritorialManagerContractUiState,
@@ -289,6 +291,33 @@ router.patch('/operators/:id', async (req: Request, res: Response) => {
       if (['display_name', 'email', 'phone', 'address', 'pix_key', 'pix_key_type', 'bank_name', 'full_name', 'document_cpf', 'document_rg', 'company_name', 'trade_name', 'document_cnpj', 'legal_representative_name', 'legal_representative_cpf', 'notes', 'terms_accepted_at', 'responsibility_terms_accepted_at', 'confidentiality_terms_accepted_at', 'terms_version', 'terms_accepted_by', 'contract_url', 'contract_signed_at'].includes(k)) {
         updates[k] = v;
       }
+    }
+
+    // Pix: o par chave/tipo é validado quando qualquer um dos dois é enviado.
+    // O backend não corrige tipos incompatíveis; devolve o erro e a sugestão.
+    if (
+      Object.prototype.hasOwnProperty.call(updates, 'pix_key') ||
+      Object.prototype.hasOwnProperty.call(updates, 'pix_key_type')
+    ) {
+      for (const k of ['pix_key', 'pix_key_type'] as const) {
+        if (k in updates && updates[k] != null && typeof updates[k] !== 'string') {
+          return res.status(400).json({ success: false, error: 'Chave Pix e tipo devem ser texto.', code: 'PIX_KEY_INVALID' });
+        }
+      }
+      const effectiveKey = 'pix_key' in updates ? updates.pix_key : existing.pix_key;
+      const effectiveType = 'pix_key_type' in updates ? updates.pix_key_type : existing.pix_key_type;
+      const pair = checkManagerPixPair(effectiveKey, effectiveType);
+      if (!pair.ok) {
+        return res.status(400).json({
+          success: false,
+          error: pair.error,
+          code: pair.code,
+          missing_fields: ['pix_key'],
+          suggested_pix_key_type: pair.suggested_type,
+        });
+      }
+      if (typeof updates.pix_key === 'string') updates.pix_key = updates.pix_key.trim() || null;
+      if (typeof updates.pix_key_type === 'string') updates.pix_key_type = updates.pix_key_type.trim() || null;
     }
 
     if (document_status === 'verified') {
@@ -1030,6 +1059,15 @@ router.get('/operators/:id/contract-data', async (req: Request, res: Response) =
       ? `${operator.territory.city_name}/${operator.territory.uf}`
       : null;
     const pixKey = operator.pix_key || null;
+    const pixKeyType = operator.pix_key_type || null;
+    const pixPair = checkManagerPixPair(pixKey, pixKeyType);
+    // Pendências da verificação documental (exceto as 8 confirmações manuais).
+    const verificationMissingFields = isTerritorialManager
+      ? managerDocumentVerificationMissingFields(
+          { ...operator, email: operator.email || operator.admin.email, phone: operator.phone || operator.admin.phone },
+          null,
+        ).filter(field => field !== 'verification_confirmations')
+      : [];
 
     const missingFields: string[] = [];
     if (!email) missingFields.push('email');
@@ -1061,8 +1099,11 @@ router.get('/operators/:id/contract-data', async (req: Request, res: Response) =
       success: true,
       data: {
         canGenerateContract,
+        // A edição cadastral não depende de a minuta poder ser gerada.
+        canEditRegistration: true,
         contractVersion: TERRITORIAL_MANAGER_CONTRACT_VERSION,
         missingFields,
+        verificationMissingFields,
         availableFields: {
           recipientType: operator.recipient_type,
           relationshipType: operator.relationship_type,
@@ -1086,8 +1127,12 @@ router.get('/operators/:id/contract-data', async (req: Request, res: Response) =
           managerAssignmentStatus: managerAssignment?.status || null,
           cidadeUf,
           pixKey,
+          pixKeyType,
+          pixKeyValid: pixKey ? pixPair.ok : null,
+          pixKeySuggestedType: pixKey && !pixPair.ok ? pixPair.suggested_type : null,
         },
         warnings: {
+          pixInvalidNote: pixKey && !pixPair.ok ? pixPair.error : null,
           pixMissing: !pixKey,
           pixNote: !pixKey ? 'Pix não é obrigatório para gerar a minuta, mas será necessário para repasses quando aplicável.' : null,
           contractApplicable: isTerritorialManager,
@@ -1104,6 +1149,58 @@ router.get('/operators/:id/contract-data', async (req: Request, res: Response) =
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Erro ao buscar dados para contrato' });
+  }
+});
+
+// Histórico somente leitura das minutas e dos envios, montado a partir da auditoria.
+// Todas as minutas geradas permanecem no S3; este histórico identifica versão, chave e hash de cada uma.
+router.get('/operators/:id/contract-history', async (req: Request, res: Response) => {
+  try {
+    const operator = await prisma.operator_profiles.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, contract_template_url: true, terms_version: true, submissions: { select: { id: true } } },
+    });
+    if (!operator) return res.status(404).json({ success: false, error: 'Operador não encontrado' });
+    const submissionIds = operator.submissions.map(item => item.id);
+    const { pool } = await import('../db');
+    const { rows } = await pool.query(
+      `SELECT created_at, action, entity_type, entity_id, new_value
+         FROM admin_audit_logs
+        WHERE (entity_id = $1 AND action IN ('generate_contract_template','upload_contract_template','generate_contract_template_orphan_object','submit_contract_orphan_object','submit_contract_failed'))
+           OR (action = 'submit_contract' AND entity_id = ANY($2::text[]))
+        ORDER BY created_at ASC`,
+      [operator.id, submissionIds],
+    );
+    const parse = (value: any) => (typeof value === 'string' ? JSON.parse(value) : value) || {};
+    const templates = rows.filter(r => r.action === 'generate_contract_template').map(r => {
+      const v = parse(r.new_value);
+      return {
+        generated_at: r.created_at,
+        contract_version: v.contract_version || null,
+        s3_key: v.contract_template_url || null,
+        template_sha256: v.template_sha256 || null,
+        territory_version: v.territory_version || null,
+        assignment_id: v.assignment_id || null,
+        current: v.contract_template_url === operator.contract_template_url,
+      };
+    });
+    const submissions = rows.filter(r => r.action === 'submit_contract').map(r => {
+      const v = parse(r.new_value);
+      return {
+        submitted_at: r.created_at,
+        submission_id: r.entity_id,
+        contract_version: v.contract_version || null,
+        document_hash: v.document_hash || null,
+        template_s3_key: v.template_s3_key || null,
+        template_sha256: v.template_sha256 || null,
+      };
+    });
+    const incidents = rows
+      .filter(r => ['generate_contract_template_orphan_object', 'submit_contract_orphan_object', 'submit_contract_failed'].includes(r.action))
+      .map(r => ({ at: r.created_at, action: r.action, details: parse(r.new_value) }));
+    res.json({ success: true, data: { templates, submissions, incidents } });
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Erro ao buscar histórico contratual' });
   }
 });
 
@@ -1229,102 +1326,7 @@ router.post('/operators/:id/generate-contract-template', async (req: Request, re
 
     const contract = buildTerritorialManagerContractV12(input);
 
-    const PDFDocument = require('pdfkit');
-    const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
-    const chunks: Buffer[] = [];
-    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
-    const pdfDone = new Promise<Buffer>((resolve) => {
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-    });
-
-    const logoPath = path.resolve(__dirname, '../../assets/kaviar-logo.jpg');
-    let logoBuffer: Buffer | null = null;
-    try { logoBuffer = fs.readFileSync(logoPath); } catch {}
-
-    const ensureSpace = (needed = 90) => {
-      if (doc.y > 760 - needed) doc.addPage();
-    };
-
-    contract.parts.forEach((part, partIndex) => {
-      if (partIndex > 0) doc.addPage();
-      if (logoBuffer) doc.image(logoBuffer, 205, 35, { width: 150 });
-      doc.moveDown(5.8);
-      doc.font('Helvetica-Bold').fontSize(partIndex === 0 ? 15 : 14).text(part.title, { align: 'center' });
-      if (part.subtitle) {
-        doc.moveDown(0.25);
-        doc.font('Helvetica').fontSize(9).text(part.subtitle, { align: 'center' });
-      }
-      doc.moveDown(0.8);
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).stroke('#B8942E');
-      doc.moveDown(0.6);
-
-      for (const metadata of part.metadata || []) {
-        ensureSpace(35);
-        doc.font('Helvetica').fontSize(8.5).text(metadata);
-      }
-      if ((part.metadata || []).length) doc.moveDown(0.7);
-
-      for (const section of part.sections) {
-        ensureSpace(100);
-        doc.font('Helvetica-Bold').fontSize(9).text(section.title);
-        doc.moveDown(0.2);
-
-        for (const paragraph of section.paragraphs || []) {
-          ensureSpace(65);
-          doc.font('Helvetica').fontSize(8.7).text(paragraph, { align: 'justify', lineGap: 1.2 });
-          doc.moveDown(0.35);
-        }
-
-        for (const bullet of section.bullets || []) {
-          ensureSpace(45);
-          doc.font('Helvetica').fontSize(8.7).text(`• ${bullet}`, { indent: 10, lineGap: 1.1 });
-          doc.moveDown(0.2);
-        }
-        doc.moveDown(0.45);
-      }
-    });
-
-    ensureSpace(210);
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(10).text('ASSINATURAS', { align: 'center' });
-    doc.moveDown(0.5);
-    doc.font('Helvetica').fontSize(8.5)
-      .text(`Versão contratual: ${TERRITORIAL_MANAGER_CONTRACT_VERSION}`, { align: 'center' })
-      .text(`Data de geração da minuta: ${generatedAt.toLocaleDateString('pt-BR')}`, { align: 'center' })
-      .text('A data acima não constitui Ativação Financeira.', { align: 'center' });
-    doc.moveDown(1.6);
-    doc.text('Local e data da assinatura: __________________________________________', { align: 'center' });
-    doc.moveDown(1.8);
-    doc.text('___________________________________________', { align: 'center' });
-    doc.text('KAVIAR TECNOLOGIA E SERVIÇOS DIGITAIS LTDA', { align: 'center' });
-    doc.moveDown(1.8);
-    doc.text('___________________________________________', { align: 'center' });
-    const contractSignerName = input.recipientType === 'individual'
-      ? input.displayName
-      : (input.legalRepresentativeName || input.displayName);
-    doc.text(`${contractSignerName} — Gestor(a) Territorial / Representante`, { align: 'center' });
-    doc.moveDown(1.8);
-    doc.font('Helvetica-Bold').fontSize(8.5).text('TESTEMUNHAS — quando utilizadas para reforço probatório', { align: 'center' });
-    doc.moveDown(1.2);
-    doc.font('Helvetica').fontSize(8.5).text('1. __________________________________  Nome: ______________________________  CPF: __________________', { align: 'center' });
-    doc.moveDown(1.0);
-    doc.text('2. __________________________________  Nome: ______________________________  CPF: __________________', { align: 'center' });
-
-    const pages = doc.bufferedPageRange();
-    for (let i = 0; i < pages.count; i++) {
-      doc.switchToPage(i);
-      doc.fontSize(7).font('Helvetica').fillColor('#888888')
-        .text(
-          `KAVIAR — Contrato Territorial ${TERRITORIAL_MANAGER_CONTRACT_VERSION} | ${COMPANY.email} | ${COMPANY.website}`,
-          50,
-          780,
-          { align: 'center', width: 495 },
-        );
-      doc.fillColor('#1a1a1a');
-    }
-
-    doc.end();
-    const pdfBuffer = await pdfDone;
+    const pdfBuffer = await renderTerritorialManagerContractPdf(contract, input, generatedAt);
     const templateHash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
 
     const s3Key = `manager-contract-templates/${req.params.id}/${TERRITORIAL_MANAGER_CONTRACT_VERSION}/${crypto.randomUUID()}.pdf`;
@@ -1361,6 +1363,18 @@ router.post('/operators/:id/generate-contract-template', async (req: Request, re
     });
 
     if (updated.count !== 1) {
+      // A minuta não foi vinculada ao perfil: remove o PDF recém-enviado para não deixar objeto órfão.
+      const discarded = await discardUploadedObject(contractS3, contractBucket, s3Key, makeKeyReferenceChecker(prisma));
+      if (!discarded.removed) {
+        const ctxOrphan = auditCtx(req);
+        console.error('[CONTRACT_TEMPLATE_ORPHAN]', JSON.stringify({ operator: req.params.id, s3_key: s3Key, template_sha256: templateHash, cleanup_error: discarded.reason }));
+        audit({
+          adminId: ctxOrphan.adminId, adminEmail: ctxOrphan.adminEmail, action: 'generate_contract_template_orphan_object',
+          entityType: 'operator_profile', entityId: req.params.id,
+          newValue: { s3_key: s3Key, template_sha256: templateHash, cleanup_error: discarded.reason },
+          ipAddress: ctxOrphan.ip,
+        });
+      }
       return res.status(409).json({
         success: false,
         error: 'O cadastro contratual foi alterado durante a geração. Revise os dados antes de tentar novamente.',
@@ -1396,6 +1410,7 @@ router.post('/operators/:id/generate-contract-template', async (req: Request, re
           })),
         },
         template_sha256: templateHash,
+        previous_template_s3_key: previousKey,
         financial_activation_created: false,
         legacy_online_only_signed_migrated: false,
         method: 'auto_generate_canonical_v1_2',

@@ -26,6 +26,8 @@ vi.mock('multer-s3', () => ({
 vi.mock('@aws-sdk/client-s3', () => ({
   S3Client: class { send = storage.send; },
   PutObjectCommand: class { constructor(public input: unknown) {} },
+  DeleteObjectCommand: class { constructor(public input: unknown) {} },
+  HeadObjectCommand: class { constructor(public input: unknown) {} },
 }));
 
 import { prisma } from '../src/lib/prisma';

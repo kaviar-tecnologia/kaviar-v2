@@ -3,6 +3,7 @@ import { Box, Typography, Tabs, Tab, Table, TableBody, TableCell, TableContainer
 import { API_BASE_URL } from '../../config/api';
 import { formatDate } from '../../utils/formatDate';
 import { resolveTerritorialRole } from '../../utils/territorialRole';
+import { buildApiErrorMessage, describeMissingFields, initialPixKeyType, pixTypeLabel } from '../../utils/managerRegistrationFields';
 
 const RECIPIENT_LABELS = { individual: 'Pessoa Física', company: 'Pessoa Jurídica', association: 'Associação' };
 const STATUS_COLORS = { calculated: '#D97706', requested: '#8B5CF6', approved: '#2563EB', paid: '#059669', received: '#047857', canceled: '#DC2626', pending: '#6B7280', verified: '#059669', rejected: '#DC2626' };
@@ -24,7 +25,7 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
     address: '',
     phone: '',
     pix_key: '',
-    pix_key_type: 'cpf',
+    pix_key_type: '',
   });
   const [saving, setSaving] = useState(false);
   const [genConfirm, setGenConfirm] = useState(false);
@@ -79,6 +80,7 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
     const phone = form.phone.trim();
     if (phone && !/^(\+55)?\d{10,11}$/.test(phone.replace(/[\s()-]/g, ''))) { alert('Telefone inválido. Use +5521999990000 ou formato brasileiro.'); return; }
     if (form.address.trim() && form.address.trim().length < 10) { alert('Endereço deve ter no mínimo 10 caracteres.'); return; }
+    if (form.pix_key.trim() && !form.pix_key_type) { alert('Selecione o tipo da chave Pix.'); return; }
     setSaving(true);
     try {
       const body = {};
@@ -96,7 +98,7 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
       if (form.pix_key.trim()) { body.pix_key = form.pix_key.trim(); body.pix_key_type = form.pix_key_type; }
       const res = await fetch(`${API_BASE_URL}/api/admin/territorial-payouts/operators/${operatorId}`, { method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const d = await res.json();
-      if (d.success) { setEditOpen(false); fetchData(); } else alert(d.error || 'Erro ao salvar.');
+      if (d.success) { setEditOpen(false); fetchData(); } else alert(buildApiErrorMessage(d, 'Erro ao salvar.'));
     } catch { alert('Erro de conexão.'); }
     setSaving(false);
   };
@@ -116,6 +118,25 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
   if (!data) return null;
 
   const { canGenerateContract, missingFields, availableFields, warnings } = data;
+  const verificationMissingFields = data.verificationMissingFields || [];
+  const openEdit = () => {
+    setForm({
+      email: availableFields.email || '',
+      full_name: availableFields.fullName || '',
+      document_cpf: availableFields.cpf || '',
+      document_rg: availableFields.rg || '',
+      company_name: availableFields.companyName || '',
+      trade_name: availableFields.tradeName || '',
+      document_cnpj: availableFields.cnpj || '',
+      legal_representative_name: availableFields.legalRepresentativeName || '',
+      legal_representative_cpf: availableFields.legalRepresentativeCpf || '',
+      address: availableFields.endereco || '',
+      phone: availableFields.telefone || '',
+      pix_key: availableFields.pixKey || '',
+      pix_key_type: initialPixKeyType(availableFields),
+    });
+    setEditOpen(true);
+  };
   const isIndividual = availableFields.recipientType === 'individual';
   const fields = [
     { key: 'displayName', label: isIndividual ? 'Nome' : 'Perfil' },
@@ -174,6 +195,17 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
       {warnings?.assignmentNote && <Alert severity="warning" sx={{ mt: 1, '& .MuiAlert-message': { fontSize: 10 } }}>{warnings.assignmentNote}</Alert>}
       {warnings?.contractBlockReason && <Alert severity="warning" sx={{ mt: 1, '& .MuiAlert-message': { fontSize: 10 } }}>{warnings.contractBlockReason}</Alert>}
       {warnings?.financialActivation && <Alert severity="info" sx={{ mt: 1, '& .MuiAlert-message': { fontSize: 10 } }}>{warnings.financialActivation}</Alert>}
+      {verificationMissingFields.length > 0 && (
+        <Alert severity="warning" sx={{ mt: 1, '& .MuiAlert-message': { fontSize: 11 } }}>
+          Pendências para verificar a documentação: {describeMissingFields(verificationMissingFields).join('; ')}.
+        </Alert>
+      )}
+      {warnings?.pixInvalidNote && (
+        <Alert severity="error" sx={{ mt: 1, '& .MuiAlert-message': { fontSize: 11 } }}>
+          Pix cadastrado como {pixTypeLabel(availableFields.pixKeyType)}: {warnings.pixInvalidNote}
+          {availableFields.pixKeySuggestedType ? ` Tipo provável: ${pixTypeLabel(availableFields.pixKeySuggestedType)}.` : ''} Corrija em Completar dados.
+        </Alert>
+      )}
       <Box sx={{ mt: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         {canGenerateContract ? (
           <>
@@ -183,29 +215,13 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
             </Button>
           </>
         ) : (
-          <>
-            <Alert severity="warning" sx={{ py: 0, flex: 1, '& .MuiAlert-message': { fontSize: 10 } }}>
-              {missingFields.length ? `Campos faltantes: ${missingFields.join(', ')}` : 'Geração indisponível. Revise as informações acima.'}
-            </Alert>
-            <Button size="small" variant="outlined" onClick={() => { setForm({
-              email: availableFields.email || '',
-              full_name: availableFields.fullName || '',
-              document_cpf: availableFields.cpf || '',
-              document_rg: availableFields.rg || '',
-              company_name: availableFields.companyName || '',
-              trade_name: availableFields.tradeName || '',
-              document_cnpj: availableFields.cnpj || '',
-              legal_representative_name: availableFields.legalRepresentativeName || '',
-              legal_representative_cpf: availableFields.legalRepresentativeCpf || '',
-              address: availableFields.endereco || '',
-              phone: availableFields.telefone || '',
-              pix_key: availableFields.pixKey || '',
-              pix_key_type: 'cpf',
-            }); setEditOpen(true); }} sx={{ borderColor: '#3B82F6', color: '#3B82F6', fontSize: 10, whiteSpace: 'nowrap' }}>
-              Completar dados
-            </Button>
-          </>
+          <Alert severity="warning" sx={{ py: 0, flex: 1, '& .MuiAlert-message': { fontSize: 10 } }}>
+            {missingFields.length ? `Campos faltantes: ${describeMissingFields(missingFields).join(', ')}` : 'Geração indisponível. Revise as informações acima.'}
+          </Alert>
         )}
+        <Button size="small" variant="outlined" onClick={openEdit} sx={{ borderColor: '#3B82F6', color: '#3B82F6', fontSize: 10, whiteSpace: 'nowrap' }}>
+          Completar dados
+        </Button>
       </Box>
 
       {genResult && (
@@ -259,7 +275,7 @@ function ContractDataDiagnostic({ operatorId, token, headers }) {
           <Box sx={{ display: 'flex', gap: 1 }}>
             <TextField label="Chave Pix" value={form.pix_key} onChange={e => setForm({ ...form, pix_key: e.target.value })} size="small" sx={{ flex: 1 }} InputProps={{ sx: { bgcolor: 'rgba(255,255,255,0.05)', color: '#E5E7EB' } }} InputLabelProps={{ sx: { color: '#9CA3AF' } }} />
             <TextField label="Tipo" select value={form.pix_key_type} onChange={e => setForm({ ...form, pix_key_type: e.target.value })} size="small" sx={{ width: 120 }} InputProps={{ sx: { bgcolor: 'rgba(255,255,255,0.05)', color: '#E5E7EB' } }} InputLabelProps={{ sx: { color: '#9CA3AF' } }}>
-              <MenuItem value="cpf">CPF</MenuItem><MenuItem value="email">E-mail</MenuItem><MenuItem value="phone">Telefone</MenuItem><MenuItem value="random">Aleatória</MenuItem>
+              <MenuItem value="">—</MenuItem><MenuItem value="cpf">CPF</MenuItem><MenuItem value="cnpj">CNPJ</MenuItem><MenuItem value="email">E-mail</MenuItem><MenuItem value="phone">Telefone</MenuItem><MenuItem value="random">Aleatória</MenuItem>
             </TextField>
           </Box>
         </DialogContent>
@@ -507,7 +523,7 @@ export default function TerritorialPayoutsPage() {
         message: isManager ? 'Documentos do Gestor verificados. O contrato v1.2 permanece no fluxo formal.' : 'Operador verificado com sucesso.',
       });
       fetchAll();
-    } else setFeedback({ open: true, severity: 'error', message: d.error || 'Erro ao verificar operador.' });
+    } else setFeedback({ open: true, severity: 'error', message: buildApiErrorMessage(d, 'Erro ao verificar operador.') });
   };
 
   const handleActivate = async (id) => {
