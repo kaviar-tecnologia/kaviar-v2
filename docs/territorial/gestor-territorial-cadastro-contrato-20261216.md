@@ -97,3 +97,18 @@ Aplica-se a contratos, anexos, ofícios e demais documentos institucionais KAVIA
 - Frontend: `deploy-frontend.yml` com o SHA da main anterior ao merge.
 - Dados: nenhuma migração; nada a reverter no banco. Minutas geradas no novo padrão permanecem válidas e no histórico; não apagar.
 - Efeito de rollback: volta a aceitar par Pix inconsistente e o login volta a ser sensível a maiúsculas; contratos e submissões não são afetados.
+
+## 10. Publicação e regularização em produção (16/12/2026)
+
+**Publicação:** PR #539 mesclado (main `67f37b28`), 7 CIs aprovados (inclusive `finance-e2e-integrated`, após autenticar o pull do PostGIS no Docker Hub com `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`). Backend `kaviar-backend:978` (imagem `67f37b28`) e frontend implantados pelos workflows canônicos com `NO_PRISMA_CHANGES`. Health 200.
+
+**Regularização (autorizada pelo proprietário, executada pela API corrigida com o perfil SUPER_ADMIN "Suporte Kaviar"; auditoria em `admin_audit_logs`):**
+- Tipo Pix corrigido somente após confirmar a incompatibilidade e a correspondência com o cadastro: Realengo `cpf → email` (chave igual ao e-mail cadastrado); Saquarema e Zona Sul `cpf → phone` (chave igual ao telefone cadastrado, 11 dígitos, não é CPF válido). Chaves, estados documentais e contratuais, ativação, vínculos territoriais e saldos inalterados (conferido antes e depois de cada chamada).
+- Realengo: submissão `b7533f29…` devolvida para nova assinatura (`reject_contract`, motivo registrado). PDF original preservado no S3 (1.640.224 bytes, SHA-256 `5ddf8f47…`) e no histórico.
+- Realengo: nova minuta v1.2 gerada no padrão visual aprovado (11 páginas, sem imagem raster; chave `…/5171124e….pdf`, SHA-256 `4d8039a3…`). Histórico: 6 minutas, a nova marcada como vigente. `financial_activation_created=false`; WhatsApp não enviado (template não configurado).
+- Portal da gestora: estado `available`, download da minuta disponível e envio liberado (computador e celular; PDF de celular aceito desde o deploy). Documentação `pending`, perfil inativo, assignment `pending_approval`. Nada aprovado automaticamente.
+- Pendências de verificação documental de Realengo: nenhuma além das 8 confirmações manuais da central.
+
+- Saquarema: o proprietário gerou pelo painel administrativo a nova minuta v1.2 no padrão visual aprovado (16/12/2026), com sucesso. Log `CONTRACT_GENERATED` confirma v1.2; WhatsApp não enviado (template não configurado). Nenhuma aprovação automática.
+
+**Próximos passos (exigem decisão humana):** aguardar o novo envio da gestora de Realengo; revisar o PDF assinado; conferência documental com as 8 confirmações; decisões sobre aprovação do contrato e ativação do assignment. Avisar a gestora de Realengo e o gestor de Saquarema sobre as novas minutas e o login móvel corrigido; aguardar e revisar os envios assinados.
