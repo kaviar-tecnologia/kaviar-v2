@@ -19,6 +19,10 @@ jobs:
     services:
       postgres:
         image: postgis/postgis:15-3.4
+        # Pull autenticado (somente leitura) para evitar bloqueio de pull anônimo no Docker Hub.
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_DB: manager_portal_test
           POSTGRES_USER: manager_test

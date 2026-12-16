@@ -82,6 +82,60 @@ export function isValidManagerPixKey(key: string, type: string | null | undefine
   }
 }
 
+const PIX_TYPE_LABELS_PT: Record<string, string> = {
+  cpf: 'CPF', cnpj: 'CNPJ', email: 'e-mail', phone: 'telefone', random: 'chave aleatória',
+};
+
+// Sugere o tipo provável de uma chave Pix. Serve apenas para orientar a pessoa
+// que revisa o cadastro: nunca é aplicado automaticamente.
+export function detectManagerPixKeyType(key: string | null | undefined): string | null {
+  const value = (key || '').trim();
+  if (!value) return null;
+  for (const type of ['email', 'random', 'cpf', 'cnpj', 'phone']) {
+    if (isValidManagerPixKey(value, type)) return type;
+  }
+  return null;
+}
+
+export type ManagerPixPairCheck =
+  | { ok: true }
+  | { ok: false; code: 'PIX_KEY_TYPE_REQUIRED' | 'PIX_KEY_TYPE_MISMATCH' | 'PIX_KEY_INVALID'; error: string; suggested_type: string | null };
+
+// Valida o par chave/tipo sem corrigir nada. Chave vazia sem tipo é válida (Pix opcional).
+export function checkManagerPixPair(
+  key: string | null | undefined,
+  type: string | null | undefined,
+): ManagerPixPairCheck {
+  const value = (key || '').trim();
+  const kind = (type || '').trim();
+  if (!value && !kind) return { ok: true };
+  if (!value) {
+    return { ok: false, code: 'PIX_KEY_INVALID', suggested_type: null, error: 'Informe a chave Pix ou remova o tipo selecionado.' };
+  }
+  if (!kind) {
+    return { ok: false, code: 'PIX_KEY_TYPE_REQUIRED', suggested_type: detectManagerPixKeyType(value), error: 'Informe o tipo da chave Pix.' };
+  }
+  if (!(kind in PIX_TYPE_LABELS_PT)) {
+    return { ok: false, code: 'PIX_KEY_TYPE_MISMATCH', suggested_type: detectManagerPixKeyType(value), error: 'Tipo de chave Pix inválido.' };
+  }
+  if (isValidManagerPixKey(value, kind)) return { ok: true };
+  const detected = detectManagerPixKeyType(value);
+  if (detected && detected !== kind) {
+    return {
+      ok: false,
+      code: 'PIX_KEY_TYPE_MISMATCH',
+      suggested_type: detected,
+      error: `A chave Pix informada parece ser ${PIX_TYPE_LABELS_PT[detected]}, mas o tipo selecionado é ${PIX_TYPE_LABELS_PT[kind]}. Confira o tipo antes de salvar.`,
+    };
+  }
+  return {
+    ok: false,
+    code: 'PIX_KEY_INVALID',
+    suggested_type: null,
+    error: `A chave Pix não é válida para o tipo ${PIX_TYPE_LABELS_PT[kind]}.`,
+  };
+}
+
 function commonManagerReviewMissingFields(profile: ManagerRegistrationProfile): string[] {
   const missing: string[] = [];
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email || '')) missing.push('email');
@@ -119,15 +173,20 @@ export function planManagerSelfRegistration(
 
   const pix = input.pix_key?.trim();
   if (pix) {
-    if (!isValidManagerPixKey(pix, input.pix_key_type)) {
-      return { ok: false, error: 'Confira a chave Pix e seu tipo.' };
-    }
+    const pair = checkManagerPixPair(pix, input.pix_key_type);
+    if (!pair.ok) return { ok: false, error: pair.error };
     if (pix !== profile.pix_key || input.pix_key_type !== profile.pix_key_type) {
       changes.pix_key = pix;
       changes.pix_key_type = input.pix_key_type;
     }
   } else if (hasText(profile.pix_key) && !isValidManagerPixKey(profile.pix_key!, profile.pix_key_type)) {
-    return { ok: false, error: 'A chave Pix existente precisa ser corrigida.' };
+    const existing = checkManagerPixPair(profile.pix_key, profile.pix_key_type);
+    return {
+      ok: false,
+      error: existing.ok
+        ? 'A chave Pix existente precisa ser corrigida.'
+        : `A chave Pix já cadastrada precisa ser corrigida. ${existing.error}`,
+    };
   }
 
   const effective = { ...profile, ...changes };

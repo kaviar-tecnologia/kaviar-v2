@@ -1,3 +1,4 @@
+import { isAcceptablePdfFile } from '../../utils/pdfUpload';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Box, Typography, Card, CardContent, Chip, Button, Alert, CircularProgress, Grid } from '@mui/material';
@@ -232,11 +233,11 @@ export default function MyContractPage() {
                         Motivo da rejeição: {profile.contract_rejection_reason}
                       </Alert>
                     )}
-                    <input type="file" accept="application/pdf" id="submit-contract-input" style={{ display: 'none' }} onChange={async (e) => {
+                    <input type="file" accept="application/pdf,.pdf" id="submit-contract-input" style={{ display: 'none' }} onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      if (file.type !== 'application/pdf') { alert('Apenas PDF é permitido.'); return; }
-                      if (file.size > 10 * 1024 * 1024) { alert('Arquivo excede 10 MB.'); return; }
+                      if (!isAcceptablePdfFile(file)) { alert('Apenas PDF é permitido. Se o arquivo está no celular, escolha um arquivo com extensão .pdf.'); e.target.value = ''; return; }
+                      if (file.size > 10 * 1024 * 1024) { alert('Arquivo excede 10 MB.'); e.target.value = ''; return; }
                       try {
                         const formData = new FormData();
                         formData.append('file', file);

@@ -3,11 +3,29 @@ import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
 
 export class AuthService {
-  async login(email: string, password: string) {
-    // Find admin user
-    const admin = await prisma.admins.findUnique({
-      where: { email },
+  // Localiza o administrador por e-mail sem diferenciar maiúsculas e sem espaços nas pontas.
+  // Correspondência exata tem prioridade (preserva contas legadas com caixa mista).
+  // Se a comparação insensível encontrar mais de uma conta, recusa: nunca escolhe uma ao acaso.
+  private async findAdminByEmail(rawEmail: string) {
+    const email = (rawEmail || '').trim();
+    if (!email) return null;
+
+    const exact = await prisma.admins.findUnique({ where: { email } });
+    if (exact) return exact;
+
+    const matches = await prisma.admins.findMany({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      take: 2,
     });
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      console.warn('[ADMIN_LOGIN] ambiguous e-mail (case-insensitive) — login refused');
+    }
+    return null;
+  }
+
+  async login(email: string, password: string) {
+    const admin = await this.findAdminByEmail(email);
 
     if (!admin || !admin.is_active) {
       throw new Error('Credenciais inválidas');

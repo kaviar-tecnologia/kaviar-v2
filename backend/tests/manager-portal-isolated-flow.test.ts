@@ -41,6 +41,8 @@ vi.mock('multer-s3', () => ({
 vi.mock('@aws-sdk/client-s3', () => ({
   S3Client: class { send = mocks.send; },
   PutObjectCommand: class { constructor(public input: unknown) {} },
+  DeleteObjectCommand: class { constructor(public input: unknown) {} },
+  HeadObjectCommand: class { constructor(public input: unknown) {} },
 }));
 
 import { AuthService } from '../src/modules/auth/service';

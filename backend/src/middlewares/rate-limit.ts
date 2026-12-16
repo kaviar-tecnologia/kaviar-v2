@@ -39,7 +39,7 @@ export const emailRateLimit = (req: any, res: any, next: any) => {
     return next();
   }
 
-  const email = req.body?.email?.toLowerCase();
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : undefined;
   if (!email) {
     return next();
   }
